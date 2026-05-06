@@ -1,336 +1,1396 @@
-# main.py  ← RUN THIS TO START
 import tkinter as tk
-from tkinter import ttk
-import math, random, subprocess, sys, os
+from tkinter import ttk, messagebox
+import mysql.connector
+from datetime import date, datetime
 
-try:
-    from db.connection import get_cursor, get_db
-    DB_OK = True
-except Exception:
-    DB_OK = False
+# ─────────────────────────────────────────────
+#  DB CONNECTION
+# ─────────────────────────────────────────────
+def get_conn():
+    return mysql.connector.connect(
+        host="localhost",
+        user="root",        # ← change if needed
+        password="root007",        # ← your MySQL password
+        database="salary_management_system"
+    )
 
-# ── PALETTE ──────────────────────────────────
-BG        = "#000814"
-CYAN      = "#00ffff"
-CYAN_DIM  = "#004d4d"
-CYAN_GLOW = "#00e5e5"
-CARD_BG   = "#0a0f1e"
-CARD_BORDER="#00ffff"
-BTN_BG    = "#06b6d4"
-BTN_FG    = "#000814"
-BTN_EXIT  = "#1e1e2e"
-RED       = "#f87171"
-GREEN     = "#4ade80"
+# ─────────────────────────────────────────────
+#  THEME CONSTANTS
+# ─────────────────────────────────────────────
+BG        = "#0f1117"
+CARD      = "#1a1d27"
+ACCENT    = "#4f8ef7"
+ACCENT2   = "#38d9a9"
+DANGER    = "#f76f6f"
+WARNING   = "#f7c94f"
+TEXT      = "#e8eaf0"
+SUBTEXT   = "#7b8099"
+BORDER    = "#2a2d3e"
+BTN_FG    = "#ffffff"
+FONT_H1   = ("Segoe UI", 22, "bold")
+FONT_H2   = ("Segoe UI", 15, "bold")
+FONT_H3   = ("Segoe UI", 12, "bold")
+FONT_BODY = ("Segoe UI", 10)
+FONT_SMALL= ("Segoe UI", 9)
 
-# ── WINDOW ───────────────────────────────────
-root = tk.Tk()
-root.title("Event Management System — Login")
-root.geometry("900x700")
-root.resizable(False, False)
-root.configure(bg=BG)
+def styled_btn(parent, text, command, color=ACCENT, width=18):
+    b = tk.Button(parent, text=text, command=command,
+                  bg=color, fg=BTN_FG, font=FONT_BODY,
+                  relief="flat", bd=0, padx=10, pady=6,
+                  cursor="hand2", width=width,
+                  activebackground=color, activeforeground=BTN_FG)
+    b.bind("<Enter>", lambda e: b.config(bg=_lighten(color)))
+    b.bind("<Leave>", lambda e: b.config(bg=color))
+    return b
 
-# ── CANVAS ───────────────────────────────────
-canvas = tk.Canvas(root, bg=BG, highlightthickness=0)
-canvas.place(x=0, y=0, relwidth=1, relheight=1)
+def _lighten(hex_color):
+    c = hex_color.lstrip("#")
+    r,g,b = int(c[0:2],16), int(c[2:4],16), int(c[4:6],16)
+    r,g,b = min(r+30,255), min(g+30,255), min(b+30,255)
+    return f"#{r:02x}{g:02x}{b:02x}"
 
-# ── NETWORK ──────────────────────────────────
-W, H = 900, 700
-NODE_COUNT, CONNECT_DIST, MAX_NODES = 70, 200, 110
+def card_frame(parent, **kwargs):
+    f = tk.Frame(parent, bg=CARD, relief="flat",
+                 highlightbackground=BORDER, highlightthickness=1, **kwargs)
+    return f
 
-class Node:
-    def __init__(self, x=None, y=None, fast=False):
-        self.x   = x if x is not None else random.uniform(0, W)
-        self.y   = y if y is not None else random.uniform(0, H)
-        speed    = random.uniform(0.5, 1.0) if fast else random.uniform(0.12, 0.30)
-        angle    = random.uniform(0, math.tau)
-        self.vx  = math.cos(angle) * speed
-        self.vy  = math.sin(angle) * speed
-        self.r   = random.uniform(1.5, 2.8)
-        self.ttl = random.randint(320, 520) if fast else None
-    def move(self):
-        self.x += self.vx; self.y += self.vy
-        if self.x < 0 or self.x > W: self.vx *= -1
-        if self.y < 0 or self.y > H: self.vy *= -1
-        if self.ttl is not None: self.ttl -= 1
-    @property
-    def alive(self): return self.ttl is None or self.ttl > 0
+def label(parent, text, font=FONT_BODY, color=TEXT, **kwargs):
+    return tk.Label(parent, text=text, font=font,
+                    bg=parent["bg"], fg=color, **kwargs)
 
-nodes = [Node() for _ in range(NODE_COUNT)]
-_lids, _nids = [], []
-
-def hex_alpha(base, a):
-    r0,g0,b0 = int(BG[1:3],16),int(BG[3:5],16),int(BG[5:7],16)
-    r1,g1,b1 = int(base[1:3],16),int(base[3:5],16),int(base[5:7],16)
-    return "#{:02x}{:02x}{:02x}".format(int(r0+(r1-r0)*a),int(g0+(g1-g0)*a),int(b0+(b1-b0)*a))
-
-def on_click(e):
-    if len(nodes) < MAX_NODES:
-        for _ in range(4): nodes.append(Node(x=e.x, y=e.y, fast=True))
-
-def animate():
-    for i in _lids+_nids: canvas.delete(i)
-    _lids.clear(); _nids.clear()
-    for nd in nodes[:]:
-        nd.move()
-        if not nd.alive: nodes.remove(nd)
-    for i,a in enumerate(nodes):
-        for b in nodes[i+1:]:
-            d = math.hypot(a.x-b.x, a.y-b.y)
-            if d < CONNECT_DIST:
-                t  = d/CONNECT_DIST
-                al = (1+math.cos(math.pi*t))/2*0.6
-                _lids.append(canvas.create_line(a.x,a.y,b.x,b.y,
-                    fill=hex_alpha(CYAN,al*0.85),width=1))
-    for nd in nodes:
-        fade = (nd.ttl/520) if nd.ttl else 1.0
-        sf   = (1+math.cos(math.pi*(1-fade)))/2
-        col  = hex_alpha(CYAN_GLOW, max(0.15,sf*0.9))
-        r    = nd.r*sf if nd.ttl else nd.r
-        _nids.append(canvas.create_oval(nd.x-r,nd.y-r,nd.x+r,nd.y+r,fill=col,outline=""))
-    canvas.tag_raise("ui")
-    root.after(30, animate)
-
-canvas.bind("<Button-1>", on_click)
-
-# ── CORNER BRACKETS ──────────────────────────
-L = 30
-for cx,cy,dx,dy in [(0,0,1,1),(900,0,-1,1),(0,700,1,-1),(900,700,-1,-1)]:
-    canvas.create_line(cx,cy,cx+dx*L,cy,fill=CYAN,width=2)
-    canvas.create_line(cx,cy,cx,cy+dy*L,fill=CYAN,width=2)
-canvas.create_text(886,690,anchor="e",text="EVENT MANAGEMENT SYSTEM  v2.0",
-    font=("Courier New",9),fill=CYAN_DIM)
-
-# ── CARD ─────────────────────────────────────
-shadow = tk.Frame(canvas, bg="#003333", width=420, height=490)
-sw = canvas.create_window(453,353,window=shadow)
-card = tk.Frame(canvas, bg=CARD_BG, padx=44, pady=36,
-                highlightthickness=2, highlightbackground=CARD_BORDER)
-cw = canvas.create_window(449,349,window=card)
-canvas.addtag_withtag("ui",sw); canvas.addtag_withtag("ui",cw)
-
-# ── FONTS ─────────────────────────────────────
-FT = ("Courier New",20,"bold")
-FL = ("Courier New", 9,"bold")
-FB = ("Courier New",10)
-FN = ("Courier New",11,"bold")
-
-# ── TITLE ────────────────────────────────────
-tf = tk.Frame(card, bg=CARD_BG)
-tf.pack(fill="x", pady=(0,6))
-tk.Label(tf,text="◈  EVENT MANAGEMENT  ◈",font=FT,fg=CYAN_GLOW,bg=CARD_BG).pack()
-tk.Label(tf,text="SYSTEM LOGIN",font=("Courier New",12,"bold"),fg=CYAN_DIM,bg=CARD_BG).pack()
-tk.Frame(tf,bg=CYAN,height=1,width=320).pack(pady=(8,0))
-
-# ── TOGGLE ───────────────────────────────────
-login_type = tk.StringVar(value="user")
-toggle_frame = tk.Frame(card, bg=CARD_BG)
-toggle_frame.pack(fill="x", pady=(18,16))
-
-btn_user  = tk.Button(toggle_frame,text="👤  USER", font=("Courier New",10,"bold"),
-    relief="flat",bd=0,cursor="hand2",padx=16,pady=6,width=10)
-btn_admin = tk.Button(toggle_frame,text="🔒  ADMIN",font=("Courier New",10,"bold"),
-    relief="flat",bd=0,cursor="hand2",padx=16,pady=6,width=10)
-tk.Frame(toggle_frame,bg=CARD_BG,width=30).pack(side="left")
-btn_user.pack(side="left",padx=4)
-btn_admin.pack(side="left",padx=4)
-
-uid_label_var = tk.StringVar(value="  USER ID")
-
-def set_login_type(val):
-    login_type.set(val)
-    if val=="user":
-        btn_user.config(bg=BTN_BG,fg=BTN_FG,command=lambda:set_login_type("user"))
-        btn_admin.config(bg="#1e1e2e",fg=CYAN_GLOW,command=lambda:set_login_type("admin"))
-        uid_label_var.set("  USER ID")
-    else:
-        btn_user.config(bg="#1e1e2e",fg=CYAN_GLOW,command=lambda:set_login_type("user"))
-        btn_admin.config(bg=BTN_BG,fg=BTN_FG,command=lambda:set_login_type("admin"))
-        uid_label_var.set("  USERNAME")
-
-btn_user.config(command=lambda:set_login_type("user"))
-btn_admin.config(command=lambda:set_login_type("admin"))
-set_login_type("user")
-
-# ── INPUT BOX HELPER ─────────────────────────
-def input_box(parent, label_var_or_str, is_password=False):
-    outer = tk.Frame(parent, bg=CYAN, padx=1, pady=1)
-    outer.pack(fill="x", pady=(0,14))
-    inner = tk.Frame(outer, bg="#020c1b")
-    inner.pack(fill="both")
-    if isinstance(label_var_or_str, str):
-        tk.Label(inner,text=f"  {label_var_or_str}",font=FL,
-                 fg=CYAN_DIM,bg="#020c1b",anchor="w").pack(fill="x",pady=(4,0))
-    else:
-        tk.Label(inner,textvariable=label_var_or_str,font=FL,
-                 fg=CYAN_DIM,bg="#020c1b",anchor="w").pack(fill="x",pady=(4,0))
-    e = tk.Entry(inner,font=FB,fg=CYAN_GLOW,bg="#020c1b",
-                 insertbackground=CYAN,relief="flat",bd=0,
-                 highlightthickness=0,show="*" if is_password else "")
-    e.pack(fill="x",padx=6,pady=(2,8))
+def entry(parent, show=None, width=28):
+    e = tk.Entry(parent, font=FONT_BODY, bg="#252836",
+                 fg=TEXT, insertbackground=TEXT,
+                 relief="flat", bd=0, highlightthickness=1,
+                 highlightbackground=BORDER,
+                 highlightcolor=ACCENT, width=width)
+    if show:
+        e.config(show=show)
     return e
 
-id_entry   = input_box(card, uid_label_var)
-pass_entry = input_box(card, "PASSWORD", is_password=True)
+def make_tree(parent, cols, heights=10):
+    style = ttk.Style()
+    style.theme_use("clam")
+    style.configure("Custom.Treeview",
+                    background=CARD, foreground=TEXT,
+                    fieldbackground=CARD, rowheight=28,
+                    font=FONT_BODY, borderwidth=0)
+    style.configure("Custom.Treeview.Heading",
+                    background=ACCENT, foreground=BTN_FG,
+                    font=FONT_SMALL, relief="flat")
+    style.map("Custom.Treeview",
+              background=[("selected","#2a4a8a")],
+              foreground=[("selected",TEXT)])
+    tree = ttk.Treeview(parent, columns=cols, show="headings",
+                        style="Custom.Treeview", height=heights)
+    for col in cols:
+        tree.heading(col, text=col)
+        tree.column(col, width=120, anchor="center")
+    sb = ttk.Scrollbar(parent, orient="vertical", command=tree.yview)
+    tree.configure(yscrollcommand=sb.set)
+    tree.pack(side="left", fill="both", expand=True)
+    sb.pack(side="right", fill="y")
+    return tree
 
-# ── RESULT ───────────────────────────────────
-result = tk.Label(card,text="",font=("Courier New",10,"bold"),fg=RED,bg=CARD_BG)
-result.pack(pady=(0,4))
-def show_signup():
-    signup_win = tk.Toplevel(root)
-    signup_win.title("Sign Up")
-    signup_win.geometry("420x500")
-    signup_win.configure(bg=BG)
-    signup_win.resizable(False, False)
+# ─────────────────────────────────────────────
+#  LOGIN WINDOW
+# ─────────────────────────────────────────────
+class LoginWindow:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Salary Management System — Login")
+        self.root.geometry("460x540")
+        self.root.configure(bg=BG)
+        self.root.resizable(False, False)
+        self._center()
+        self._build()
 
-    # Card
-    card2 = tk.Frame(signup_win, bg=CARD_BG, padx=36, pady=30,
-                     highlightthickness=2, highlightbackground=CYAN)
-    card2.pack(fill="both", expand=True, padx=20, pady=20)
+    def _center(self):
+        self.root.update_idletasks()
+        x = (self.root.winfo_screenwidth()  - 460) // 2
+        y = (self.root.winfo_screenheight() - 540) // 2
+        self.root.geometry(f"460x540+{x}+{y}")
 
-    tk.Label(card2, text="◈  CREATE ACCOUNT",
-             font=("Courier New",14,"bold"),
-             fg=CYAN_GLOW, bg=CARD_BG).pack(pady=(0,4))
-    tk.Frame(card2, bg=CYAN, height=1).pack(fill="x", pady=(0,16))
+    def _build(self):
+        tk.Frame(self.root, bg=ACCENT, height=5).pack(fill="x")
 
-    # Input helper
-    def field(label):
-        tk.Label(card2, text=label, font=("Courier New",9,"bold"),
-                 fg=TEXT_DIM if 'TEXT_DIM' in dir() else CYAN_DIM,
-                 bg=CARD_BG, anchor="w").pack(fill="x")
-        outer = tk.Frame(card2, bg=CYAN, padx=1, pady=1)
-        outer.pack(fill="x", pady=(2,10))
-        inner = tk.Frame(outer, bg="#020c1b")
-        inner.pack(fill="both")
-        e = tk.Entry(inner, font=("Courier New",10),
-                     fg=CYAN_GLOW, bg="#020c1b",
-                     insertbackground=CYAN,
-                     relief="flat", bd=4,
-                     show="*" if "PASSWORD" in label else "")
-        e.pack(fill="x", padx=4, pady=4)
-        return e
+        wrap = tk.Frame(self.root, bg=BG)
+        wrap.pack(expand=True, fill="both", padx=40, pady=30)
 
-    e_name  = field("FULL NAME")
-    e_email = field("EMAIL")
-    e_phone = field("PHONE NUMBER")
-    e_pass  = field("PASSWORD")
+        # logo / title
+        tk.Label(wrap, text="💼", font=("Segoe UI",40),
+                 bg=BG, fg=ACCENT).pack()
+        label(wrap,"Salary Management System", FONT_H2, ACCENT).pack(pady=(4,2))
+        label(wrap,"Sign in to continue", FONT_SMALL, SUBTEXT).pack(pady=(0,24))
 
-    msg_lbl = tk.Label(card2, text="", font=("Courier New",10,"bold"),
-                       fg=RED, bg=CARD_BG)
-    msg_lbl.pack(pady=(0,8))
+        # role toggle
+        self.role = tk.StringVar(value="Employee")
+        tog = tk.Frame(wrap, bg=BORDER, bd=0)
+        tog.pack(pady=(0,20))
+        for r in ("Admin","Employee"):
+            tk.Radiobutton(tog, text=r, variable=self.role, value=r,
+                           bg=BORDER, fg=TEXT, selectcolor=ACCENT,
+                           activebackground=BORDER, font=FONT_BODY,
+                           relief="flat", padx=16, pady=6,
+                           command=self._toggle_role).pack(side="left")
 
-    def do_signup():
-        name  = e_name.get().strip()
-        email = e_email.get().strip()
-        phone = e_phone.get().strip()
-        pwd   = e_pass.get().strip()
+        # fields
+        cf = card_frame(wrap)
+        cf.pack(fill="x", pady=6)
+        inner = tk.Frame(cf, bg=CARD, padx=20, pady=20)
+        inner.pack(fill="x")
 
-        if not all([name, email, phone, pwd]):
-            msg_lbl.config(text="⚠  Fill all fields.", fg=RED); return
-        if len(phone) != 10 or not phone.isdigit():
-            msg_lbl.config(text="⚠  Phone must be 10 digits.", fg=RED); return
+        label(inner,"Username", FONT_SMALL, SUBTEXT).pack(anchor="w")
+        self.user_entry = entry(inner)
+        self.user_entry.pack(fill="x", pady=(2,12))
 
-        if not DB_OK:
-            msg_lbl.config(text="⚠  No DB connection.", fg=RED); return
+        label(inner,"Password", FONT_SMALL, SUBTEXT).pack(anchor="w")
+        self.pass_entry = entry(inner, show="●")
+        self.pass_entry.pack(fill="x", pady=(2,4))
+
+        self.err_lbl = label(inner,"", FONT_SMALL, DANGER)
+        self.err_lbl.pack(anchor="w", pady=(4,0))
+
+        styled_btn(wrap,"Sign In", self._login, ACCENT, width=30).pack(pady=18)
+        label(wrap,"© 2025 Salary Management System", FONT_SMALL, SUBTEXT).pack(pady=4)
+
+        self.root.bind("<Return>", lambda e: self._login())
+
+    def _toggle_role(self):
+        self.user_entry.delete(0,"end")
+        self.pass_entry.delete(0,"end")
+        self.err_lbl.config(text="")
+
+    def _login(self):
+        username = self.user_entry.get().strip()
+        password = self.pass_entry.get().strip()
+        role     = self.role.get()
+
+        if not username or not password:
+            self.err_lbl.config(text="⚠ Please fill in all fields.")
+            return
+        try:
+            conn = get_conn()
+            cur  = conn.cursor(dictionary=True)
+            if role == "Admin":
+                cur.execute("SELECT * FROM Admin WHERE username=%s AND password=%s",
+                            (username, password))
+                user = cur.fetchone()
+                if user:
+                    conn.close()
+                    self.root.destroy()
+                    AdminApp(user)
+                else:
+                    self.err_lbl.config(text="✗ Invalid admin credentials.")
+            else:
+                cur.execute("SELECT * FROM Employee WHERE username=%s AND password=%s",
+                            (username, password))
+                user = cur.fetchone()
+                if user:
+                    conn.close()
+                    self.root.destroy()
+                    EmployeeApp(user)
+                else:
+                    self.err_lbl.config(text="✗ Invalid employee credentials.")
+            conn.close()
+        except Exception as ex:
+            self.err_lbl.config(text=f"DB Error: {ex}")
+
+# ─────────────────────────────────────────────
+#  ADMIN APPLICATION
+# ─────────────────────────────────────────────
+class AdminApp:
+    def __init__(self, admin):
+        self.admin = admin
+        self.root  = tk.Tk()
+        self.root.title(f"Admin Panel — {admin['username']}")
+        self.root.geometry("1200x700")
+        self.root.configure(bg=BG)
+        self.root.resizable(True, True)
+        self._build()
+        self.root.mainloop()
+
+    def _build(self):
+        # sidebar
+        self.sidebar = tk.Frame(self.root, bg=CARD, width=220)
+        self.sidebar.pack(side="left", fill="y")
+        self.sidebar.pack_propagate(False)
+
+        tk.Label(self.sidebar, text="💼", font=("Segoe UI",28),
+                 bg=CARD, fg=ACCENT).pack(pady=(24,4))
+        label(self.sidebar,"Admin Panel", FONT_H3, ACCENT).pack()
+        label(self.sidebar, f"👤 {self.admin['username']}", FONT_SMALL, SUBTEXT).pack(pady=(2,20))
+
+        tk.Frame(self.sidebar, bg=BORDER, height=1).pack(fill="x", padx=16, pady=4)
+
+        self.pages = {}
+        self.active_btn = None
+        menus = [
+            ("🏠  Dashboard",        self._page_dashboard),
+            ("👥  Employees",         self._page_employees),
+            ("🏢  Departments",       self._page_departments),
+            ("💰  Salary Structure",  self._page_salary_structure),
+            ("📊  Payroll",           self._page_payroll),
+            ("📅  Attendance",        self._page_attendance),
+            ("🌿  Leave Requests",    self._page_leaves),
+            ("🎁  Extra Payments",    self._page_extras),
+            ("📋  Reports",           self._page_reports),
+        ]
+        self.nav_btns = []
+        for name, cmd in menus:
+            b = tk.Button(self.sidebar, text=name, command=lambda c=cmd,n=name: self._nav(c,n),
+                          bg=CARD, fg=TEXT, font=FONT_BODY, relief="flat",
+                          anchor="w", padx=20, pady=10, cursor="hand2",
+                          activebackground=ACCENT, activeforeground=BTN_FG, width=22)
+            b.pack(fill="x")
+            self.nav_btns.append((name, b))
+
+        tk.Frame(self.sidebar, bg=BORDER, height=1).pack(fill="x", padx=16, pady=10)
+        styled_btn(self.sidebar,"🚪 Logout", self._logout, DANGER, width=20).pack(pady=8)
+
+        # main area
+        self.main = tk.Frame(self.root, bg=BG)
+        self.main.pack(side="right", fill="both", expand=True)
+
+        self.content = tk.Frame(self.main, bg=BG)
+        self.content.pack(fill="both", expand=True)
+
+        self._nav(self._page_dashboard,"🏠  Dashboard")
+
+    def _nav(self, cmd, name):
+        for n, b in self.nav_btns:
+            b.config(bg=CARD if n!=name else ACCENT, fg=TEXT if n!=name else BTN_FG)
+        for w in self.content.winfo_children():
+            w.destroy()
+        cmd()
+
+    def _logout(self):
+        if messagebox.askyesno("Logout","Are you sure you want to logout?"):
+            self.root.destroy()
+            root2 = tk.Tk()
+            LoginWindow(root2)
+            root2.mainloop()
+
+    # ── DASHBOARD ─────────────────────────────
+    def _page_dashboard(self):
+        # ── fetch all data first ──
+        try:
+            conn = get_conn(); cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM Employee");               emp_c  = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM Department");             dep_c  = cur.fetchone()[0]
+            cur.execute("SELECT COALESCE(SUM(net_salary),0) FROM Payroll WHERE month=MONTH(CURDATE()) AND year=YEAR(CURDATE())"); pay_c = float(cur.fetchone()[0])
+            cur.execute("SELECT COUNT(*) FROM Leave_Request WHERE status='Pending'"); lv_c = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM Attendance WHERE date=CURDATE() AND status='Present'"); present_today = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM Attendance WHERE date=CURDATE() AND status='Absent'");  absent_today  = cur.fetchone()[0]
+            cur.execute("""SELECT e.name, p.net_salary FROM Payroll p
+                           JOIN Employee e ON p.emp_id=e.emp_id
+                           ORDER BY p.net_salary DESC LIMIT 5""");      top_paid = cur.fetchall()
+            cur.execute("""SELECT e.name, l.leave_type, l.start_date, l.end_date
+                           FROM Leave_Request l JOIN Employee e ON l.emp_id=e.emp_id
+                           WHERE l.status='Pending' ORDER BY l.leave_id DESC LIMIT 5"""); pending_lv = cur.fetchall()
+            cur.execute("""SELECT d.dept_name, COUNT(e.emp_id) as cnt
+                           FROM Department d LEFT JOIN Employee e ON d.dept_id=e.dept_id
+                           GROUP BY d.dept_name""");                    dept_dist = cur.fetchall()
+            cur.execute("""SELECT ep.type, COALESCE(SUM(ep.amount),0)
+                           FROM Extra_Payments ep GROUP BY ep.type"""); extras = {r[0]:float(r[1]) for r in cur.fetchall()}
+            conn.close()
+        except Exception as ex:
+            emp_c=dep_c=pay_c=lv_c=present_today=absent_today=0
+            top_paid=[]; pending_lv=[]; dept_dist=[]; extras={}
+
+        # ── scrollable outer canvas ──
+        outer = tk.Frame(self.content, bg=BG)
+        outer.pack(fill="both", expand=True)
+        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0)
+        vsb    = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        p = tk.Frame(canvas, bg=BG)
+        win_id = canvas.create_window((0,0), window=p, anchor="nw")
+        def _on_resize(e):
+            canvas.itemconfig(win_id, width=e.width)
+        def _on_frame(e):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+        canvas.bind("<Configure>", _on_resize)
+        p.bind("<Configure>", _on_frame)
+        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"))
+
+        pad = dict(padx=24, pady=20)
+
+        # ── TOP HEADER BAR ──
+        hdr = tk.Frame(p, bg="#151821", pady=0)
+        hdr.pack(fill="x")
+        hdr_inner = tk.Frame(hdr, bg="#151821", padx=28, pady=18)
+        hdr_inner.pack(fill="x")
+        left = tk.Frame(hdr_inner, bg="#151821"); left.pack(side="left")
+        tk.Label(left, text="Dashboard Overview", font=("Segoe UI",18,"bold"),
+                 bg="#151821", fg=TEXT).pack(anchor="w")
+        tk.Label(left, text=f"Welcome back, {self.admin['username']}  •  {date.today().strftime('%A, %d %B %Y')}",
+                 font=FONT_SMALL, bg="#151821", fg=SUBTEXT).pack(anchor="w", pady=(2,0))
+        right = tk.Frame(hdr_inner, bg="#151821"); right.pack(side="right")
+        styled_btn(right, "⟳  Refresh", lambda: [w.destroy() for w in self.content.winfo_children()] or self._page_dashboard(),
+                   "#252836", width=14).pack()
+
+        tk.Frame(p, bg=BORDER, height=1).pack(fill="x")
+
+        body = tk.Frame(p, bg=BG, padx=20, pady=16)
+        body.pack(fill="both", expand=True)
+
+        # ── ROW 1 : 4 KPI CARDS ──
+        kpi_row = tk.Frame(body, bg=BG)
+        kpi_row.pack(fill="x", pady=(0,14))
+        kpis = [
+            ("Total Employees",    str(emp_c),           "👥", ACCENT,   "#1a2744"),
+            ("Departments",        str(dep_c),            "🏢", ACCENT2,  "#0d2e25"),
+            ("Monthly Payroll",    f"₹{pay_c:,.0f}",     "💵", WARNING,  "#2e2510"),
+            ("Pending Leaves",     str(lv_c),             "⏳", DANGER,   "#2e1010"),
+        ]
+        for title, val, icon, col, bg2 in kpis:
+            c = tk.Frame(kpi_row, bg=bg2, highlightbackground=col,
+                         highlightthickness=1, padx=18, pady=16)
+            c.pack(side="left", expand=True, fill="x", padx=6)
+            top_r = tk.Frame(c, bg=bg2); top_r.pack(fill="x")
+            tk.Label(top_r, text=icon, font=("Segoe UI",20), bg=bg2, fg=col).pack(side="left")
+            # thin accent bar on top
+            tk.Frame(c, bg=col, height=2).place(x=0, y=0, relwidth=1)
+            tk.Label(c, text=val, font=("Segoe UI",26,"bold"),
+                     bg=bg2, fg=col).pack(anchor="w", pady=(6,0))
+            tk.Label(c, text=title, font=FONT_SMALL, bg=bg2, fg=SUBTEXT).pack(anchor="w")
+
+        # ── ROW 2 : Attendance today + Dept distribution ──
+        row2 = tk.Frame(body, bg=BG)
+        row2.pack(fill="x", pady=(0,14))
+
+        # Attendance today mini card
+        att_card = card_frame(row2, padx=20, pady=18)
+        att_card.pack(side="left", fill="both", padx=(0,8), ipadx=4)
+        tk.Label(att_card, text="Today's Attendance", font=FONT_H3,
+                 bg=CARD, fg=TEXT).pack(anchor="w")
+        tk.Label(att_card, text=date.today().strftime("%d %b %Y"),
+                 font=FONT_SMALL, bg=CARD, fg=SUBTEXT).pack(anchor="w", pady=(0,12))
+
+        for label_txt, val2, col2 in [("✅  Present", present_today, ACCENT2),
+                                       ("❌  Absent",  absent_today,  DANGER)]:
+            row_f = tk.Frame(att_card, bg=CARD); row_f.pack(fill="x", pady=4)
+            tk.Label(row_f, text=label_txt, font=FONT_BODY, bg=CARD, fg=TEXT).pack(side="left")
+            tk.Label(row_f, text=str(val2), font=("Segoe UI",13,"bold"),
+                     bg=CARD, fg=col2).pack(side="right")
+
+        total_att = present_today + absent_today
+        pct = int((present_today/total_att)*100) if total_att else 0
+        # progress bar
+        tk.Label(att_card, text=f"Attendance Rate: {pct}%",
+                 font=FONT_SMALL, bg=CARD, fg=SUBTEXT).pack(anchor="w", pady=(10,4))
+        bar_bg = tk.Frame(att_card, bg=BORDER, height=8, relief="flat")
+        bar_bg.pack(fill="x")
+        bar_bg.update_idletasks()
+        bar_w = bar_bg.winfo_width() or 160
+        fill_w = max(4, int(bar_w * pct/100))
+        tk.Frame(bar_bg, bg=ACCENT2, height=8, width=fill_w).place(x=0,y=0)
+
+        # Dept distribution card
+        dept_card = card_frame(row2, padx=20, pady=18)
+        dept_card.pack(side="left", fill="both", expand=True, padx=(8,0))
+        tk.Label(dept_card, text="Headcount by Department", font=FONT_H3,
+                 bg=CARD, fg=TEXT).pack(anchor="w", pady=(0,12))
+        dept_colors = [ACCENT, ACCENT2, WARNING, DANGER, "#c084fc", "#fb923c"]
+        for i,(dname,cnt) in enumerate(dept_dist):
+            col3 = dept_colors[i % len(dept_colors)]
+            drow = tk.Frame(dept_card, bg=CARD); drow.pack(fill="x", pady=3)
+            tk.Label(drow, text=f"  {dname}", font=FONT_BODY,
+                     bg=CARD, fg=TEXT, width=20, anchor="w").pack(side="left")
+            # mini bar
+            bframe = tk.Frame(drow, bg=BORDER, height=14, width=120)
+            bframe.pack(side="left", padx=8)
+            bframe.pack_propagate(False)
+            max_cnt = max(r[1] for r in dept_dist) if dept_dist else 1
+            bw = max(6, int(120 * cnt / max_cnt))
+            tk.Frame(bframe, bg=col3, height=14, width=bw).place(x=0,y=0)
+            tk.Label(drow, text=str(cnt), font=("Segoe UI",9,"bold"),
+                     bg=CARD, fg=col3).pack(side="left")
+
+        # ── ROW 3 : Top Earners + Pending Leaves ──
+        row3 = tk.Frame(body, bg=BG)
+        row3.pack(fill="x", pady=(0,14))
+
+        # Top earners
+        earn_card = card_frame(row3, padx=20, pady=18)
+        earn_card.pack(side="left", fill="both", expand=True, padx=(0,8))
+        tk.Label(earn_card, text="🏆  Top Earners", font=FONT_H3,
+                 bg=CARD, fg=TEXT).pack(anchor="w", pady=(0,10))
+        medals = ["🥇","🥈","🥉","  4","  5"]
+        for i,(name,sal) in enumerate(top_paid):
+            er = tk.Frame(earn_card, bg="#1e2133" if i%2==0 else CARD,
+                          padx=10, pady=6)
+            er.pack(fill="x", pady=1)
+            tk.Label(er, text=f"{medals[i]}  {name}", font=FONT_BODY,
+                     bg=er["bg"], fg=TEXT, anchor="w").pack(side="left")
+            tk.Label(er, text=f"₹{sal:,.0f}", font=("Segoe UI",10,"bold"),
+                     bg=er["bg"], fg=WARNING).pack(side="right")
+
+        # Pending leave requests
+        lv_card = card_frame(row3, padx=20, pady=18)
+        lv_card.pack(side="left", fill="both", expand=True, padx=(8,0))
+        tk.Label(lv_card, text="⏳  Pending Leaves", font=FONT_H3,
+                 bg=CARD, fg=TEXT).pack(anchor="w", pady=(0,10))
+        if not pending_lv:
+            tk.Label(lv_card, text="No pending requests  ✓",
+                     font=FONT_BODY, bg=CARD, fg=ACCENT2).pack(anchor="w")
+        for (name,ltype,sd,ed) in pending_lv:
+            lr = tk.Frame(lv_card, bg="#1e2133", padx=10, pady=6)
+            lr.pack(fill="x", pady=2)
+            tk.Label(lr, text=name, font=("Segoe UI",10,"bold"),
+                     bg="#1e2133", fg=TEXT).pack(anchor="w")
+            tk.Label(lr, text=f"{ltype}  •  {sd} → {ed}",
+                     font=FONT_SMALL, bg="#1e2133", fg=SUBTEXT).pack(anchor="w")
+            tag = tk.Label(lr, text=" Pending ", font=("Segoe UI",8,"bold"),
+                           bg="#3a2000", fg=WARNING, padx=6, pady=2)
+            tag.pack(anchor="e")
+
+        # ── ROW 4 : Extras summary bar ──
+        if extras:
+            ext_card = card_frame(body, padx=20, pady=16)
+            ext_card.pack(fill="x", pady=(0,14))
+            tk.Label(ext_card, text="💰  Bonus / Tax / Deductions Summary",
+                     font=FONT_H3, bg=CARD, fg=TEXT).pack(anchor="w", pady=(0,10))
+            ext_row = tk.Frame(ext_card, bg=CARD); ext_row.pack(fill="x")
+            ext_cfg = [("Bonus","#22c55e"),("Tax","#f97316"),("Deduction","#ef4444")]
+            for typ, ecol in ext_cfg:
+                amt = extras.get(typ, 0)
+                ec  = tk.Frame(ext_row, bg="#161a24", padx=16, pady=12,
+                               highlightbackground=ecol, highlightthickness=1)
+                ec.pack(side="left", expand=True, fill="x", padx=6)
+                tk.Label(ec, text=typ, font=FONT_SMALL, bg="#161a24", fg=SUBTEXT).pack(anchor="w")
+                tk.Label(ec, text=f"₹{amt:,.0f}", font=("Segoe UI",16,"bold"),
+                         bg="#161a24", fg=ecol).pack(anchor="w", pady=(2,0))
+
+        # ── ROW 5 : Recent payroll table ──
+        tbl_card = card_frame(body, padx=16, pady=16)
+        tbl_card.pack(fill="both", expand=True, pady=(0,10))
+        tk.Label(tbl_card, text="📋  Recent Payroll Records",
+                 font=FONT_H3, bg=CARD, fg=TEXT).pack(anchor="w", pady=(0,10))
+        tf = tk.Frame(tbl_card, bg=CARD); tf.pack(fill="both", expand=True)
+        cols = ("Employee","Month","Year","Gross","Deductions","Net Salary")
+        tree = make_tree(tf, cols, heights=7)
+        try:
+            conn = get_conn(); cur = conn.cursor()
+            cur.execute("""SELECT e.name, p.month, p.year, p.gross_salary,
+                           p.deductions, p.net_salary
+                           FROM Payroll p JOIN Employee e ON p.emp_id=e.emp_id
+                           ORDER BY p.payroll_id DESC LIMIT 10""")
+            for row_data in cur.fetchall():
+                tree.insert("","end", values=row_data)
+            conn.close()
+        except: pass
+
+    # ── EMPLOYEES ─────────────────────────────
+    def _page_employees(self):
+        p = tk.Frame(self.content, bg=BG, padx=30, pady=24)
+        p.pack(fill="both", expand=True)
+
+        label(p,"👥 Employee Management", FONT_H1, TEXT).pack(anchor="w")
+
+        # toolbar
+        tb = tk.Frame(p, bg=BG)
+        tb.pack(fill="x", pady=12)
+        styled_btn(tb,"➕ Add Employee",  lambda: self._emp_form(), ACCENT).pack(side="left", padx=4)
+        styled_btn(tb,"✏ Edit Selected", lambda: self._emp_edit(), ACCENT2).pack(side="left", padx=4)
+        styled_btn(tb,"🗑 Delete",        lambda: self._emp_delete(), DANGER).pack(side="left", padx=4)
+        styled_btn(tb,"🔄 Refresh",       lambda: self._load_employees(), "#555").pack(side="left", padx=4)
+
+        tf = tk.Frame(p, bg=BG)
+        tf.pack(fill="both", expand=True)
+        cols = ("ID","Name","Department","Designation","Joining Date","Base Salary","Username")
+        self.emp_tree = make_tree(tf, cols)
+        self._load_employees()
+
+    def _load_employees(self):
+        for i in self.emp_tree.get_children(): self.emp_tree.delete(i)
+        try:
+            conn = get_conn(); cur = conn.cursor()
+            cur.execute("""SELECT e.emp_id, e.name, d.dept_name, e.designation,
+                           e.joining_date, e.base_salary, e.username
+                           FROM Employee e JOIN Department d ON e.dept_id=d.dept_id""")
+            for r in cur.fetchall(): self.emp_tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error", str(ex))
+
+    def _emp_form(self, edit_data=None):
+        win = tk.Toplevel(self.root)
+        win.title("Add Employee" if not edit_data else "Edit Employee")
+        win.geometry("440x520")
+        win.configure(bg=BG)
+        win.grab_set()
+
+        label(win, "Employee Details", FONT_H2, ACCENT).pack(pady=(20,10))
+        f = tk.Frame(win, bg=BG, padx=30)
+        f.pack(fill="both")
+
+        fields = {}
+        rows = [("Full Name","name"),("Designation","designation"),
+                ("Joining Date (YYYY-MM-DD)","joining_date"),
+                ("Base Salary","base_salary"),
+                ("Username","username"),("Password","password")]
+
+        for lbl_txt, key in rows:
+            label(f, lbl_txt, FONT_SMALL, SUBTEXT).pack(anchor="w", pady=(8,1))
+            e = entry(f, show="●" if key=="password" else None)
+            e.pack(fill="x")
+            fields[key] = e
+
+        # department dropdown
+        label(f,"Department", FONT_SMALL, SUBTEXT).pack(anchor="w", pady=(8,1))
+        dept_var = tk.StringVar()
+        dept_map = {}
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("SELECT dept_id, dept_name FROM Department")
+            depts = cur.fetchall(); conn.close()
+            dept_map = {d[1]:d[0] for d in depts}
+        except: depts=[]
+        dept_cb = ttk.Combobox(f, textvariable=dept_var,
+                               values=[d[1] for d in depts],
+                               state="readonly", font=FONT_BODY)
+        dept_cb.pack(fill="x", pady=(2,0))
+
+        if edit_data:
+            vals = ["name","designation","joining_date","base_salary","username","password"]
+            data_map = dict(zip(vals, edit_data))
+            for k,v in data_map.items():
+                if k in fields:
+                    fields[k].delete(0,"end")
+                    fields[k].insert(0, str(v))
+
+        def save():
+            vals = {k: v.get().strip() for k,v in fields.items()}
+            dept_name = dept_var.get()
+            if not all(vals.values()) or not dept_name:
+                messagebox.showwarning("Warning","All fields are required!", parent=win)
+                return
+            dept_id = dept_map[dept_name]
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                if edit_data:
+                    cur.execute("""UPDATE Employee SET name=%s,dept_id=%s,designation=%s,
+                                   joining_date=%s,base_salary=%s,username=%s,password=%s
+                                   WHERE emp_id=%s""",
+                                (vals["name"],dept_id,vals["designation"],
+                                 vals["joining_date"],vals["base_salary"],
+                                 vals["username"],vals["password"],edit_data[0]))
+                else:
+                    cur.execute("""INSERT INTO Employee(name,dept_id,designation,
+                                   joining_date,base_salary,username,password)
+                                   VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+                                (vals["name"],dept_id,vals["designation"],
+                                 vals["joining_date"],vals["base_salary"],
+                                 vals["username"],vals["password"]))
+                conn.commit(); conn.close()
+                messagebox.showinfo("Success","Employee saved!", parent=win)
+                win.destroy(); self._load_employees()
+            except Exception as ex:
+                messagebox.showerror("Error", str(ex), parent=win)
+
+        styled_btn(win,"💾 Save Employee", save, ACCENT, width=24).pack(pady=16)
+
+    def _emp_edit(self):
+        sel = self.emp_tree.selection()
+        if not sel: messagebox.showwarning("Select","Please select an employee."); return
+        vals = self.emp_tree.item(sel[0])["values"]
+        self._emp_form(edit_data=vals)
+
+    def _emp_delete(self):
+        sel = self.emp_tree.selection()
+        if not sel: messagebox.showwarning("Select","Please select an employee."); return
+        emp_id = self.emp_tree.item(sel[0])["values"][0]
+        if messagebox.askyesno("Confirm",f"Delete employee ID {emp_id}?"):
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("DELETE FROM Employee WHERE emp_id=%s",(emp_id,))
+                conn.commit(); conn.close()
+                self._load_employees()
+            except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── DEPARTMENTS ───────────────────────────
+    def _page_departments(self):
+        p = tk.Frame(self.content, bg=BG, padx=30, pady=24)
+        p.pack(fill="both", expand=True)
+        label(p,"🏢 Department Management", FONT_H1, TEXT).pack(anchor="w")
+
+        tb = tk.Frame(p, bg=BG); tb.pack(fill="x", pady=12)
+        styled_btn(tb,"➕ Add Dept",    lambda: self._dept_form(), ACCENT).pack(side="left", padx=4)
+        styled_btn(tb,"✏ Edit",        lambda: self._dept_edit(), ACCENT2).pack(side="left", padx=4)
+        styled_btn(tb,"🗑 Delete",      lambda: self._dept_delete(), DANGER).pack(side="left", padx=4)
+        styled_btn(tb,"🔄 Refresh",     lambda: self._load_depts(), "#555").pack(side="left", padx=4)
+
+        tf = tk.Frame(p, bg=BG); tf.pack(fill="both", expand=True)
+        self.dept_tree = make_tree(tf, ("ID","Department Name","Manager"))
+        self._load_depts()
+
+    def _load_depts(self):
+        for i in self.dept_tree.get_children(): self.dept_tree.delete(i)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT d.dept_id, d.dept_name,
+                           COALESCE(e.name,'—') FROM Department d
+                           LEFT JOIN Employee e ON d.manager_id=e.emp_id""")
+            for r in cur.fetchall(): self.dept_tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _dept_form(self, edit_data=None):
+        win = tk.Toplevel(self.root); win.title("Department")
+        win.geometry("380x260"); win.configure(bg=BG); win.grab_set()
+        label(win,"Department Details",FONT_H2,ACCENT).pack(pady=(20,10))
+        f = tk.Frame(win, bg=BG, padx=30); f.pack(fill="both")
+
+        label(f,"Department Name",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(8,1))
+        name_e = entry(f); name_e.pack(fill="x")
+
+        label(f,"Manager (Employee)",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(8,1))
+        mgr_var = tk.StringVar(); mgr_map = {}
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("SELECT emp_id,name FROM Employee")
+            emps = cur.fetchall(); conn.close()
+            mgr_map = {e[1]:e[0] for e in emps}
+        except: emps=[]
+        mgr_cb = ttk.Combobox(f, textvariable=mgr_var,
+                               values=[e[1] for e in emps],
+                               state="readonly", font=FONT_BODY)
+        mgr_cb.pack(fill="x", pady=(2,0))
+
+        if edit_data:
+            name_e.insert(0, edit_data[1])
+
+        def save():
+            name = name_e.get().strip()
+            if not name: messagebox.showwarning("Warning","Name required!",parent=win); return
+            mgr_id = mgr_map.get(mgr_var.get(), None)
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                if edit_data:
+                    cur.execute("UPDATE Department SET dept_name=%s,manager_id=%s WHERE dept_id=%s",
+                                (name,mgr_id,edit_data[0]))
+                else:
+                    cur.execute("INSERT INTO Department(dept_name,manager_id) VALUES(%s,%s)",(name,mgr_id))
+                conn.commit(); conn.close()
+                messagebox.showinfo("Success","Saved!",parent=win)
+                win.destroy(); self._load_depts()
+            except Exception as ex: messagebox.showerror("Error",str(ex),parent=win)
+
+        styled_btn(win,"💾 Save",save,ACCENT,width=20).pack(pady=16)
+
+    def _dept_edit(self):
+        sel=self.dept_tree.selection()
+        if not sel: messagebox.showwarning("Select","Select a department."); return
+        self._dept_form(edit_data=self.dept_tree.item(sel[0])["values"])
+
+    def _dept_delete(self):
+        sel=self.dept_tree.selection()
+        if not sel: messagebox.showwarning("Select","Select a department."); return
+        did=self.dept_tree.item(sel[0])["values"][0]
+        if messagebox.askyesno("Confirm",f"Delete department {did}?"):
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("DELETE FROM Department WHERE dept_id=%s",(did,))
+                conn.commit(); conn.close(); self._load_depts()
+            except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── SALARY STRUCTURE ──────────────────────
+    def _page_salary_structure(self):
+        p = tk.Frame(self.content, bg=BG, padx=30, pady=24)
+        p.pack(fill="both", expand=True)
+        label(p,"💰 Salary Structure", FONT_H1, TEXT).pack(anchor="w")
+
+        tb = tk.Frame(p, bg=BG); tb.pack(fill="x", pady=12)
+        styled_btn(tb,"➕ Add Structure", lambda: self._sal_form(), ACCENT).pack(side="left",padx=4)
+        styled_btn(tb,"✏ Edit",          lambda: self._sal_edit(), ACCENT2).pack(side="left",padx=4)
+        styled_btn(tb,"🗑 Delete",        lambda: self._sal_delete(), DANGER).pack(side="left",padx=4)
+        styled_btn(tb,"🔄 Refresh",       lambda: self._load_sal(), "#555").pack(side="left",padx=4)
+
+        tf = tk.Frame(p, bg=BG); tf.pack(fill="both", expand=True)
+        cols=("ID","Employee","Basic","HRA","DA","Allowances","Deductions")
+        self.sal_tree = make_tree(tf, cols)
+        self._load_sal()
+
+    def _load_sal(self):
+        for i in self.sal_tree.get_children(): self.sal_tree.delete(i)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT s.structure_id, e.name, s.basic, s.hra,
+                           s.da, s.allowances, s.deductions
+                           FROM Salary_Structure s JOIN Employee e ON s.emp_id=e.emp_id""")
+            for r in cur.fetchall(): self.sal_tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _sal_form(self, edit_data=None):
+        win=tk.Toplevel(self.root); win.title("Salary Structure")
+        win.geometry("420x440"); win.configure(bg=BG); win.grab_set()
+        label(win,"Salary Structure",FONT_H2,ACCENT).pack(pady=(20,10))
+        f=tk.Frame(win,bg=BG,padx=30); f.pack(fill="both")
+
+        label(f,"Employee",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        emp_var=tk.StringVar(); emp_map={}
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("SELECT emp_id,name FROM Employee")
+            emps=cur.fetchall(); conn.close()
+            emp_map={e[1]:e[0] for e in emps}
+        except: emps=[]
+        emp_cb=ttk.Combobox(f,textvariable=emp_var,values=[e[1] for e in emps],
+                             state="readonly",font=FONT_BODY)
+        emp_cb.pack(fill="x",pady=(2,4))
+
+        fields={}
+        for lbl_txt,key in [("Basic","basic"),("HRA","hra"),("DA","da"),
+                              ("Allowances","allowances"),("Deductions","deductions")]:
+            label(f,lbl_txt,FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+            e=entry(f); e.pack(fill="x"); fields[key]=e
+
+        if edit_data:
+            keys=["basic","hra","da","allowances","deductions"]
+            for i,k in enumerate(keys):
+                fields[k].delete(0,"end"); fields[k].insert(0,str(edit_data[i+2]))
+
+        def save():
+            emp_id=emp_map.get(emp_var.get())
+            vals={k:v.get().strip() for k,v in fields.items()}
+            if not emp_id or not all(vals.values()):
+                messagebox.showwarning("Warning","All fields required!",parent=win); return
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                if edit_data:
+                    cur.execute("""UPDATE Salary_Structure SET basic=%s,hra=%s,da=%s,
+                                   allowances=%s,deductions=%s WHERE structure_id=%s""",
+                                (*vals.values(),edit_data[0]))
+                else:
+                    cur.execute("""INSERT INTO Salary_Structure(emp_id,basic,hra,da,allowances,deductions)
+                                   VALUES(%s,%s,%s,%s,%s,%s)""",
+                                (emp_id,*vals.values()))
+                conn.commit(); conn.close()
+                messagebox.showinfo("Success","Saved!",parent=win)
+                win.destroy(); self._load_sal()
+            except Exception as ex: messagebox.showerror("Error",str(ex),parent=win)
+
+        styled_btn(win,"💾 Save",save,ACCENT,width=22).pack(pady=14)
+
+    def _sal_edit(self):
+        sel=self.sal_tree.selection()
+        if not sel: messagebox.showwarning("Select","Select a record."); return
+        self._sal_form(edit_data=self.sal_tree.item(sel[0])["values"])
+
+    def _sal_delete(self):
+        sel=self.sal_tree.selection()
+        if not sel: messagebox.showwarning("Select","Select a record."); return
+        sid=self.sal_tree.item(sel[0])["values"][0]
+        if messagebox.askyesno("Confirm","Delete this salary structure?"):
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("DELETE FROM Salary_Structure WHERE structure_id=%s",(sid,))
+                conn.commit(); conn.close(); self._load_sal()
+            except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── PAYROLL ───────────────────────────────
+    def _page_payroll(self):
+        p = tk.Frame(self.content, bg=BG, padx=30, pady=24)
+        p.pack(fill="both", expand=True)
+        label(p,"📊 Payroll Management", FONT_H1, TEXT).pack(anchor="w")
+
+        tb = tk.Frame(p, bg=BG); tb.pack(fill="x", pady=12)
+        styled_btn(tb,"➕ Process Payroll", lambda: self._pay_form(), ACCENT).pack(side="left",padx=4)
+        styled_btn(tb,"🗑 Delete",          lambda: self._pay_delete(), DANGER).pack(side="left",padx=4)
+        styled_btn(tb,"🔄 Refresh",         lambda: self._load_payroll(), "#555").pack(side="left",padx=4)
+
+        tf=tk.Frame(p,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("ID","Employee","Month","Year","Gross","Deductions","Net Salary","Generated")
+        self.pay_tree=make_tree(tf,cols)
+        self._load_payroll()
+
+    def _load_payroll(self):
+        for i in self.pay_tree.get_children(): self.pay_tree.delete(i)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT p.payroll_id,e.name,p.month,p.year,
+                           p.gross_salary,p.deductions,p.net_salary,p.generated_date
+                           FROM Payroll p JOIN Employee e ON p.emp_id=e.emp_id
+                           ORDER BY p.year DESC,p.month DESC""")
+            for r in cur.fetchall(): self.pay_tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _pay_form(self):
+        win=tk.Toplevel(self.root); win.title("Process Payroll")
+        win.geometry("420x400"); win.configure(bg=BG); win.grab_set()
+        label(win,"Process Payroll",FONT_H2,ACCENT).pack(pady=(20,10))
+        f=tk.Frame(win,bg=BG,padx=30); f.pack(fill="both")
+
+        label(f,"Employee",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        emp_var=tk.StringVar(); emp_map={}
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("SELECT emp_id,name FROM Employee")
+            emps=cur.fetchall(); conn.close()
+            emp_map={e[1]:e[0] for e in emps}
+        except: emps=[]
+        emp_cb=ttk.Combobox(f,textvariable=emp_var,values=[e[1] for e in emps],
+                             state="readonly",font=FONT_BODY)
+        emp_cb.pack(fill="x",pady=(2,4))
+
+        fields={}
+        for lbl_txt,key in [("Month (1-12)","month"),("Year","year"),
+                              ("Gross Salary","gross_salary"),
+                              ("Deductions","deductions"),("Net Salary","net_salary")]:
+            label(f,lbl_txt,FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+            e=entry(f); e.pack(fill="x"); fields[key]=e
+
+        fields["year"].insert(0, str(date.today().year))
+        fields["month"].insert(0, str(date.today().month))
+
+        def save():
+            emp_id=emp_map.get(emp_var.get())
+            vals={k:v.get().strip() for k,v in fields.items()}
+            if not emp_id or not all(vals.values()):
+                messagebox.showwarning("Warning","All fields required!",parent=win); return
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("""INSERT INTO Payroll(emp_id,month,year,gross_salary,
+                               deductions,net_salary,generated_date) VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+                            (emp_id,vals["month"],vals["year"],vals["gross_salary"],
+                             vals["deductions"],vals["net_salary"],date.today()))
+                conn.commit(); conn.close()
+                messagebox.showinfo("Success","Payroll processed!",parent=win)
+                win.destroy(); self._load_payroll()
+            except Exception as ex: messagebox.showerror("Error",str(ex),parent=win)
+
+        styled_btn(win,"💾 Process",save,ACCENT,width=22).pack(pady=14)
+
+    def _pay_delete(self):
+        sel=self.pay_tree.selection()
+        if not sel: messagebox.showwarning("Select","Select a payroll record."); return
+        pid=self.pay_tree.item(sel[0])["values"][0]
+        if messagebox.askyesno("Confirm","Delete this payroll record?"):
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("DELETE FROM Payroll WHERE payroll_id=%s",(pid,))
+                conn.commit(); conn.close(); self._load_payroll()
+            except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── ATTENDANCE ────────────────────────────
+    def _page_attendance(self):
+        p=tk.Frame(self.content,bg=BG,padx=30,pady=24)
+        p.pack(fill="both",expand=True)
+        label(p,"📅 Attendance Management",FONT_H1,TEXT).pack(anchor="w")
+
+        tb=tk.Frame(p,bg=BG); tb.pack(fill="x",pady=12)
+        styled_btn(tb,"➕ Mark Attendance", lambda: self._att_form(), ACCENT).pack(side="left",padx=4)
+        styled_btn(tb,"🗑 Delete",          lambda: self._att_delete(), DANGER).pack(side="left",padx=4)
+        styled_btn(tb,"🔄 Refresh",         lambda: self._load_att(), "#555").pack(side="left",padx=4)
+
+        tf=tk.Frame(p,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("ID","Employee","Date","Status","Working Hours")
+        self.att_tree=make_tree(tf,cols)
+        self._load_att()
+
+    def _load_att(self):
+        for i in self.att_tree.get_children(): self.att_tree.delete(i)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT a.attendance_id,e.name,a.date,a.status,a.working_hours
+                           FROM Attendance a JOIN Employee e ON a.emp_id=e.emp_id
+                           ORDER BY a.date DESC""")
+            for r in cur.fetchall(): self.att_tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _att_form(self):
+        win=tk.Toplevel(self.root); win.title("Mark Attendance")
+        win.geometry("380x320"); win.configure(bg=BG); win.grab_set()
+        label(win,"Mark Attendance",FONT_H2,ACCENT).pack(pady=(20,10))
+        f=tk.Frame(win,bg=BG,padx=30); f.pack(fill="both")
+
+        label(f,"Employee",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        emp_var=tk.StringVar(); emp_map={}
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("SELECT emp_id,name FROM Employee")
+            emps=cur.fetchall(); conn.close()
+            emp_map={e[1]:e[0] for e in emps}
+        except: emps=[]
+        ttk.Combobox(f,textvariable=emp_var,values=[e[1] for e in emps],
+                     state="readonly",font=FONT_BODY).pack(fill="x",pady=(2,4))
+
+        label(f,"Date (YYYY-MM-DD)",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        date_e=entry(f); date_e.insert(0,str(date.today())); date_e.pack(fill="x")
+
+        label(f,"Status",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        status_var=tk.StringVar(value="Present")
+        ttk.Combobox(f,textvariable=status_var,
+                     values=["Present","Absent","Half-Day","Holiday"],
+                     state="readonly",font=FONT_BODY).pack(fill="x",pady=(2,4))
+
+        label(f,"Working Hours",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        hrs_e=entry(f); hrs_e.insert(0,"8.0"); hrs_e.pack(fill="x")
+
+        def save():
+            emp_id=emp_map.get(emp_var.get())
+            if not emp_id:
+                messagebox.showwarning("Warning","Select employee!",parent=win); return
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("""INSERT INTO Attendance(emp_id,date,status,working_hours)
+                               VALUES(%s,%s,%s,%s)""",
+                            (emp_id,date_e.get(),status_var.get(),hrs_e.get()))
+                conn.commit(); conn.close()
+                messagebox.showinfo("Success","Attendance marked!",parent=win)
+                win.destroy(); self._load_att()
+            except Exception as ex: messagebox.showerror("Error",str(ex),parent=win)
+
+        styled_btn(win,"💾 Save",save,ACCENT,width=20).pack(pady=14)
+
+    def _att_delete(self):
+        sel=self.att_tree.selection()
+        if not sel: messagebox.showwarning("Select","Select a record."); return
+        aid=self.att_tree.item(sel[0])["values"][0]
+        if messagebox.askyesno("Confirm","Delete this attendance record?"):
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("DELETE FROM Attendance WHERE attendance_id=%s",(aid,))
+                conn.commit(); conn.close(); self._load_att()
+            except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── LEAVE REQUESTS ────────────────────────
+    def _page_leaves(self):
+        p=tk.Frame(self.content,bg=BG,padx=30,pady=24)
+        p.pack(fill="both",expand=True)
+        label(p,"🌿 Leave Requests",FONT_H1,TEXT).pack(anchor="w")
+
+        tb=tk.Frame(p,bg=BG); tb.pack(fill="x",pady=12)
+        styled_btn(tb,"✅ Approve", lambda: self._leave_action("Approved"), ACCENT2).pack(side="left",padx=4)
+        styled_btn(tb,"❌ Reject",  lambda: self._leave_action("Rejected"), DANGER).pack(side="left",padx=4)
+        styled_btn(tb,"🔄 Refresh", lambda: self._load_leaves(), "#555").pack(side="left",padx=4)
+
+        tf=tk.Frame(p,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("ID","Employee","Type","Start","End","Status")
+        self.lv_tree=make_tree(tf,cols)
+        self._load_leaves()
+
+    def _load_leaves(self):
+        for i in self.lv_tree.get_children(): self.lv_tree.delete(i)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT l.leave_id,e.name,l.leave_type,
+                           l.start_date,l.end_date,l.status
+                           FROM Leave_Request l JOIN Employee e ON l.emp_id=e.emp_id
+                           ORDER BY l.leave_id DESC""")
+            for r in cur.fetchall(): self.lv_tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _leave_action(self, status):
+        sel=self.lv_tree.selection()
+        if not sel: messagebox.showwarning("Select","Select a leave request."); return
+        lid=self.lv_tree.item(sel[0])["values"][0]
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("UPDATE Leave_Request SET status=%s WHERE leave_id=%s",(status,lid))
+            conn.commit(); conn.close(); self._load_leaves()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── EXTRA PAYMENTS ────────────────────────
+    def _page_extras(self):
+        p=tk.Frame(self.content,bg=BG,padx=30,pady=24)
+        p.pack(fill="both",expand=True)
+        label(p,"🎁 Bonus / Tax / Deductions",FONT_H1,TEXT).pack(anchor="w")
+
+        tb=tk.Frame(p,bg=BG); tb.pack(fill="x",pady=12)
+        styled_btn(tb,"➕ Add Payment", lambda: self._ext_form(), ACCENT).pack(side="left",padx=4)
+        styled_btn(tb,"🗑 Delete",      lambda: self._ext_delete(), DANGER).pack(side="left",padx=4)
+        styled_btn(tb,"🔄 Refresh",     lambda: self._load_extras(), "#555").pack(side="left",padx=4)
+
+        tf=tk.Frame(p,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("ID","Employee","Type","Amount","Date")
+        self.ext_tree=make_tree(tf,cols)
+        self._load_extras()
+
+    def _load_extras(self):
+        for i in self.ext_tree.get_children(): self.ext_tree.delete(i)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT ep.payment_id,e.name,ep.type,ep.amount,ep.date
+                           FROM Extra_Payments ep JOIN Employee e ON ep.emp_id=e.emp_id
+                           ORDER BY ep.date DESC""")
+            for r in cur.fetchall(): self.ext_tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _ext_form(self):
+        win=tk.Toplevel(self.root); win.title("Add Payment")
+        win.geometry("380x300"); win.configure(bg=BG); win.grab_set()
+        label(win,"Add Extra Payment",FONT_H2,ACCENT).pack(pady=(20,10))
+        f=tk.Frame(win,bg=BG,padx=30); f.pack(fill="both")
+
+        label(f,"Employee",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        emp_var=tk.StringVar(); emp_map={}
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("SELECT emp_id,name FROM Employee")
+            emps=cur.fetchall(); conn.close()
+            emp_map={e[1]:e[0] for e in emps}
+        except: emps=[]
+        ttk.Combobox(f,textvariable=emp_var,values=[e[1] for e in emps],
+                     state="readonly",font=FONT_BODY).pack(fill="x",pady=(2,4))
+
+        label(f,"Type",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        type_var=tk.StringVar(value="Bonus")
+        ttk.Combobox(f,textvariable=type_var,values=["Bonus","Tax","Deduction"],
+                     state="readonly",font=FONT_BODY).pack(fill="x",pady=(2,4))
+
+        label(f,"Amount",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        amt_e=entry(f); amt_e.pack(fill="x")
+
+        label(f,"Date (YYYY-MM-DD)",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(4,1))
+        dt_e=entry(f); dt_e.insert(0,str(date.today())); dt_e.pack(fill="x")
+
+        def save():
+            emp_id=emp_map.get(emp_var.get())
+            if not emp_id or not amt_e.get().strip():
+                messagebox.showwarning("Warning","All fields required!",parent=win); return
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("INSERT INTO Extra_Payments(emp_id,type,amount,date) VALUES(%s,%s,%s,%s)",
+                            (emp_id,type_var.get(),amt_e.get(),dt_e.get()))
+                conn.commit(); conn.close()
+                messagebox.showinfo("Success","Payment added!",parent=win)
+                win.destroy(); self._load_extras()
+            except Exception as ex: messagebox.showerror("Error",str(ex),parent=win)
+
+        styled_btn(win,"💾 Save",save,ACCENT,width=20).pack(pady=14)
+
+    def _ext_delete(self):
+        sel=self.ext_tree.selection()
+        if not sel: messagebox.showwarning("Select","Select a record."); return
+        pid=self.ext_tree.item(sel[0])["values"][0]
+        if messagebox.askyesno("Confirm","Delete this payment?"):
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("DELETE FROM Extra_Payments WHERE payment_id=%s",(pid,))
+                conn.commit(); conn.close(); self._load_extras()
+            except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── REPORTS ───────────────────────────────
+    def _page_reports(self):
+        p=tk.Frame(self.content,bg=BG,padx=30,pady=24)
+        p.pack(fill="both",expand=True)
+        label(p,"📋 Reports",FONT_H1,TEXT).pack(anchor="w")
+        label(p,"Click a report to view",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(2,16))
+
+        btns=tk.Frame(p,bg=BG); btns.pack(fill="x",pady=8)
+        reports=[
+            ("💰 Salary Summary",     self._rpt_salary),
+            ("📅 Attendance Summary", self._rpt_attendance),
+            ("🌿 Leave Summary",      self._rpt_leave),
+            ("🎁 Bonus & Tax",        self._rpt_extras),
+        ]
+        for name,cmd in reports:
+            styled_btn(btns,name,cmd,ACCENT,width=22).pack(side="left",padx=6)
+
+        self.rpt_frame=tk.Frame(p,bg=BG)
+        self.rpt_frame.pack(fill="both",expand=True,pady=12)
+
+    def _clear_rpt(self):
+        for w in self.rpt_frame.winfo_children(): w.destroy()
+
+    def _rpt_salary(self):
+        self._clear_rpt()
+        label(self.rpt_frame,"💰 Employee Salary Summary",FONT_H3,ACCENT2).pack(anchor="w",pady=(0,8))
+        tf=tk.Frame(self.rpt_frame,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("Employee","Dept","Basic","HRA","DA","Allowances","Deductions","Net")
+        tree=make_tree(tf,cols,heights=10)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT e.name,d.dept_name,s.basic,s.hra,s.da,
+                           s.allowances,s.deductions,
+                           (s.basic+s.hra+s.da+s.allowances-s.deductions) AS net
+                           FROM Salary_Structure s
+                           JOIN Employee e ON s.emp_id=e.emp_id
+                           JOIN Department d ON e.dept_id=d.dept_id""")
+            for r in cur.fetchall(): tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _rpt_attendance(self):
+        self._clear_rpt()
+        label(self.rpt_frame,"📅 Attendance Summary",FONT_H3,ACCENT2).pack(anchor="w",pady=(0,8))
+        tf=tk.Frame(self.rpt_frame,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("Employee","Present","Absent","Half-Day","Total Hours")
+        tree=make_tree(tf,cols,heights=10)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT e.name,
+                           SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN a.status='Absent' THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN a.status='Half-Day' THEN 1 ELSE 0 END),
+                           SUM(a.working_hours)
+                           FROM Attendance a JOIN Employee e ON a.emp_id=e.emp_id
+                           GROUP BY e.name""")
+            for r in cur.fetchall(): tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _rpt_leave(self):
+        self._clear_rpt()
+        label(self.rpt_frame,"🌿 Leave Summary",FONT_H3,ACCENT2).pack(anchor="w",pady=(0,8))
+        tf=tk.Frame(self.rpt_frame,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("Employee","Approved","Pending","Rejected")
+        tree=make_tree(tf,cols,heights=10)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT e.name,
+                           SUM(CASE WHEN l.status='Approved' THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN l.status='Pending' THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN l.status='Rejected' THEN 1 ELSE 0 END)
+                           FROM Leave_Request l JOIN Employee e ON l.emp_id=e.emp_id
+                           GROUP BY e.name""")
+            for r in cur.fetchall(): tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    def _rpt_extras(self):
+        self._clear_rpt()
+        label(self.rpt_frame,"🎁 Bonus & Tax Summary",FONT_H3,ACCENT2).pack(anchor="w",pady=(0,8))
+        tf=tk.Frame(self.rpt_frame,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("Employee","Total Bonus","Total Tax","Total Deductions")
+        tree=make_tree(tf,cols,heights=10)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT e.name,
+                           SUM(CASE WHEN ep.type='Bonus' THEN ep.amount ELSE 0 END),
+                           SUM(CASE WHEN ep.type='Tax' THEN ep.amount ELSE 0 END),
+                           SUM(CASE WHEN ep.type='Deduction' THEN ep.amount ELSE 0 END)
+                           FROM Extra_Payments ep JOIN Employee e ON ep.emp_id=e.emp_id
+                           GROUP BY e.name""")
+            for r in cur.fetchall(): tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+
+# ─────────────────────────────────────────────
+#  EMPLOYEE APPLICATION
+# ─────────────────────────────────────────────
+class EmployeeApp:
+    def __init__(self, emp):
+        self.emp  = emp
+        self.root = tk.Tk()
+        self.root.title(f"Employee Portal — {emp['name']}")
+        self.root.geometry("1100x660")
+        self.root.configure(bg=BG)
+        self._build()
+        self.root.mainloop()
+
+    def _build(self):
+        self.sidebar=tk.Frame(self.root,bg=CARD,width=210)
+        self.sidebar.pack(side="left",fill="y")
+        self.sidebar.pack_propagate(False)
+
+        tk.Label(self.sidebar,text="👤",font=("Segoe UI",28),bg=CARD,fg=ACCENT2).pack(pady=(24,4))
+        label(self.sidebar,"Employee Portal",FONT_H3,ACCENT2).pack()
+        label(self.sidebar,self.emp["name"],FONT_SMALL,SUBTEXT).pack(pady=(2,20))
+        tk.Frame(self.sidebar,bg=BORDER,height=1).pack(fill="x",padx=16,pady=4)
+
+        menus=[
+            ("🏠  My Profile",      self._page_profile),
+            ("💵  My Salary",       self._page_salary),
+            ("📄  My Payslips",     self._page_payslips),
+            ("📅  My Attendance",   self._page_attendance),
+            ("🌿  Leave Request",   self._page_leaves),
+        ]
+        self.nav_btns=[]
+        for name,cmd in menus:
+            b=tk.Button(self.sidebar,text=name,command=lambda c=cmd,n=name: self._nav(c,n),
+                        bg=CARD,fg=TEXT,font=FONT_BODY,relief="flat",
+                        anchor="w",padx=20,pady=10,cursor="hand2",
+                        activebackground=ACCENT2,activeforeground=BTN_FG,width=22)
+            b.pack(fill="x")
+            self.nav_btns.append((name,b))
+
+        tk.Frame(self.sidebar,bg=BORDER,height=1).pack(fill="x",padx=16,pady=10)
+        styled_btn(self.sidebar,"🚪 Logout",self._logout,DANGER,width=20).pack(pady=8)
+
+        self.content=tk.Frame(self.root,bg=BG)
+        self.content.pack(side="right",fill="both",expand=True)
+        self._nav(self._page_profile,"🏠  My Profile")
+
+    def _nav(self,cmd,name):
+        for n,b in self.nav_btns:
+            b.config(bg=CARD if n!=name else ACCENT2,fg=TEXT if n!=name else BTN_FG)
+        for w in self.content.winfo_children(): w.destroy()
+        cmd()
+
+    def _logout(self):
+        if messagebox.askyesno("Logout","Logout?"):
+            self.root.destroy()
+            root2=tk.Tk(); LoginWindow(root2); root2.mainloop()
+
+    # ── PROFILE ───────────────────────────────
+    def _page_profile(self):
+        p=tk.Frame(self.content,bg=BG,padx=40,pady=30)
+        p.pack(fill="both",expand=True)
+        label(p,"🏠 My Profile",FONT_H1,TEXT).pack(anchor="w")
+        label(p,"Your personal information",FONT_SMALL,SUBTEXT).pack(anchor="w",pady=(2,20))
 
         try:
-            cursor = get_cursor()
-            # Check if email already exists
-            cursor.execute("SELECT user_id FROM users WHERE email=%s", (email,))
-            if cursor.fetchone():
-                msg_lbl.config(text="✗  Email already registered.", fg=RED); return
-
-            cursor.execute(
-                "INSERT INTO users(name, email, phone, password) VALUES(%s,%s,%s,%s)",
-                (name, email, phone, pwd))
-            get_db().commit()
-
-            # Get new user_id
-            cursor.execute("SELECT LAST_INSERT_ID()")
-            new_id = cursor.fetchone()[0]
-
-            msg_lbl.config(
-                text=f"✔  Account created! Your User ID: {new_id}",
-                fg="#4ade80")
-
-            # Auto close after 2 seconds
-            signup_win.after(2500, signup_win.destroy)
-
+            conn=get_conn(); cur=conn.cursor(dictionary=True)
+            cur.execute("""SELECT e.*,d.dept_name FROM Employee e
+                           JOIN Department d ON e.dept_id=d.dept_id
+                           WHERE e.emp_id=%s""",(self.emp["emp_id"],))
+            emp=cur.fetchone(); conn.close()
         except Exception as ex:
-            msg_lbl.config(text=f"✗  {ex}", fg=RED)
+            messagebox.showerror("Error",str(ex)); return
 
-    # Signup button
-    sb = tk.Button(card2, text="⊕  CREATE ACCOUNT",
-                   font=("Courier New",11,"bold"),
-                   fg=BTN_FG, bg=BTN_BG,
-                   relief="flat", bd=0,
-                   cursor="hand2", padx=20, pady=8,
-                   command=do_signup)
-    sb.pack(fill="x", pady=(0,4))
-    sb.bind("<Enter>", lambda e: sb.config(bg=CYAN_GLOW))
-    sb.bind("<Leave>", lambda e: sb.config(bg=BTN_BG))
+        c=card_frame(p,padx=30,pady=24); c.pack(fill="x")
+        fields=[("👤 Full Name","name"),("🏢 Department","dept_name"),
+                ("💼 Designation","designation"),("📅 Joining Date","joining_date"),
+                ("💰 Base Salary",None),("👤 Username","username")]
+        for row,(lbl_txt,key) in enumerate(fields):
+            tk.Frame(c,bg=BORDER,height=1).pack(fill="x",pady=4)
+            rw=tk.Frame(c,bg=CARD); rw.pack(fill="x",pady=2)
+            label(rw,lbl_txt,FONT_SMALL,SUBTEXT).pack(side="left",padx=8)
+            val=f"₹{emp['base_salary']:,.2f}" if key is None else str(emp.get(key,"—"))
+            label(rw,val,FONT_BODY,TEXT).pack(side="right",padx=8)
 
-    signup_win.bind("<Return>", lambda e: do_signup())
-# ── LOGIN LOGIC ──────────────────────────────
-def do_login():
-    uid  = id_entry.get().strip()
-    pwd  = pass_entry.get().strip()
-    mode = login_type.get()
-    if not uid or not pwd:
-        result.config(text="⚠  Fill in both fields.", fg=RED); return
+    # ── SALARY ────────────────────────────────
+    def _page_salary(self):
+        p=tk.Frame(self.content,bg=BG,padx=40,pady=30)
+        p.pack(fill="both",expand=True)
+        label(p,"💵 My Salary Structure",FONT_H1,TEXT).pack(anchor="w")
 
-    if not DB_OK:
-        if mode=="user"  and uid=="1"     and pwd=="demo":  launch("user",uid)
-        elif mode=="admin" and uid=="admin" and pwd=="admin123": launch("admin",uid)
-        else: result.config(text="✗  Invalid credentials.", fg=RED)
-        return
+        try:
+            conn=get_conn(); cur=conn.cursor(dictionary=True)
+            cur.execute("SELECT * FROM Salary_Structure WHERE emp_id=%s",(self.emp["emp_id"],))
+            sal=cur.fetchone(); conn.close()
+        except Exception as ex:
+            messagebox.showerror("Error",str(ex)); return
 
-    cursor = get_cursor()
-    if mode=="user":
-        cursor.execute(
-            "SELECT user_id, name FROM users WHERE user_id=%s AND password=%s",(uid,pwd))
-        row = cursor.fetchone()
-        if row:
-            result.config(text=f"✔  Welcome, {row[1]}!", fg=GREEN)
-            root.after(800, lambda: launch("user", row[0]))
-        else:
-            result.config(text="✗  Invalid User ID or Password.", fg=RED)
-    else:
-        cursor.execute(
-            "SELECT admin_id, name FROM admins WHERE username=%s AND password=%s",(uid,pwd))
-        row = cursor.fetchone()
-        if row:
-            result.config(text=f"✔  Welcome, Admin {row[1]}!", fg=GREEN)
-            root.after(800, lambda: launch("admin", row[0]))
-        else:
-            result.config(text="✗  Invalid Username or Password.", fg=RED)
+        if not sal:
+            label(p,"No salary structure assigned yet.",FONT_BODY,SUBTEXT).pack(pady=40); return
 
-def launch(role, uid):
-    root.destroy()
-    base = os.path.dirname(os.path.abspath(__file__))
-    target = os.path.join(base,"user","user_dashboard.py") if role=="user" \
-             else os.path.join(base,"admin","admin_dashboard.py")
-    subprocess.Popen([sys.executable, target, str(uid)])
+        c=card_frame(p,padx=30,pady=24); c.pack(fill="x")
+        components=[("Basic Pay",sal["basic"],ACCENT2),
+                    ("HRA",sal["hra"],ACCENT),
+                    ("DA",sal["da"],WARNING),
+                    ("Allowances",sal["allowances"],ACCENT),
+                    ("Deductions",sal["deductions"],DANGER)]
+        gross=sal["basic"]+sal["hra"]+sal["da"]+sal["allowances"]
+        net=gross-sal["deductions"]
 
-root.bind("<Return>", lambda e: do_login())
+        for name,val,col in components:
+            tk.Frame(c,bg=BORDER,height=1).pack(fill="x",pady=3)
+            rw=tk.Frame(c,bg=CARD); rw.pack(fill="x",pady=3)
+            label(rw,f"  {name}",FONT_BODY,col).pack(side="left",padx=8)
+            label(rw,f"₹{val:,.2f}",FONT_BODY,TEXT).pack(side="right",padx=8)
 
-# ── BUTTONS ──────────────────────────────────
-def make_btn(parent, text, cmd, primary=True):
-    bg  = BTN_BG    if primary else BTN_EXIT
-    fg  = BTN_FG    if primary else CYAN_GLOW
-    hbg = CYAN_GLOW if primary else "#2a2a3e"
-    b = tk.Button(parent,text=text,font=FN,fg=fg,bg=bg,
-                  activebackground=hbg,activeforeground=BTN_FG,
-                  relief="flat",bd=0,cursor="hand2",
-                  padx=20,pady=8,width=24,command=cmd)
-    b.pack(pady=4)
-    b.bind("<Enter>",lambda e:b.config(bg=hbg))
-    b.bind("<Leave>",lambda e:b.config(bg=bg))
+        tk.Frame(c,bg=ACCENT,height=2).pack(fill="x",pady=8)
+        rw=tk.Frame(c,bg=CARD); rw.pack(fill="x",pady=4)
+        label(rw,"  💰 Net Salary",FONT_H3,ACCENT2).pack(side="left",padx=8)
+        label(rw,f"₹{net:,.2f}",FONT_H3,ACCENT2).pack(side="right",padx=8)
 
-btn_row = tk.Frame(card, bg=CARD_BG)
-btn_row.pack(fill="x", pady=(2,0))
-make_btn(btn_row,"⊕  LOGIN",   do_login,     primary=True)
-make_btn(btn_row,"✎  SIGN UP", show_signup,  primary=False)
-make_btn(btn_row,"✕  EXIT",    root.destroy, primary=False)
+    # ── PAYSLIPS ──────────────────────────────
+    def _page_payslips(self):
+        p=tk.Frame(self.content,bg=BG,padx=40,pady=30)
+        p.pack(fill="both",expand=True)
+        label(p,"📄 My Payslips",FONT_H1,TEXT).pack(anchor="w")
 
-animate()
-root.mainloop()
+        tf=tk.Frame(p,bg=BG); tf.pack(fill="both",expand=True,pady=12)
+        cols=("Month","Year","Gross","Deductions","Net Salary","Generated")
+        tree=make_tree(tf,cols,heights=12)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT month,year,gross_salary,deductions,net_salary,generated_date
+                           FROM Payroll WHERE emp_id=%s ORDER BY year DESC,month DESC""",
+                        (self.emp["emp_id"],))
+            for r in cur.fetchall(): tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── ATTENDANCE ────────────────────────────
+    def _page_attendance(self):
+        p=tk.Frame(self.content,bg=BG,padx=40,pady=30)
+        p.pack(fill="both",expand=True)
+        label(p,"📅 My Attendance",FONT_H1,TEXT).pack(anchor="w")
+
+        tf=tk.Frame(p,bg=BG); tf.pack(fill="both",expand=True,pady=12)
+        cols=("Date","Status","Working Hours")
+        tree=make_tree(tf,cols,heights=14)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT date,status,working_hours FROM Attendance
+                           WHERE emp_id=%s ORDER BY date DESC""",
+                        (self.emp["emp_id"],))
+            for r in cur.fetchall(): tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+    # ── LEAVE REQUEST ─────────────────────────
+    def _page_leaves(self):
+        p=tk.Frame(self.content,bg=BG,padx=40,pady=30)
+        p.pack(fill="both",expand=True)
+        label(p,"🌿 Leave Requests",FONT_H1,TEXT).pack(anchor="w")
+
+        # apply form
+        cf=card_frame(p,padx=24,pady=20); cf.pack(fill="x",pady=10)
+        label(cf,"Apply for Leave",FONT_H3,ACCENT2).pack(anchor="w",pady=(0,10))
+        row1=tk.Frame(cf,bg=CARD); row1.pack(fill="x")
+
+        label(row1,"Type",FONT_SMALL,SUBTEXT).pack(side="left",padx=(0,4))
+        ltype=tk.StringVar(value="Sick")
+        ttk.Combobox(row1,textvariable=ltype,
+                     values=["Sick","Casual","Earned","Unpaid"],
+                     state="readonly",font=FONT_BODY,width=12).pack(side="left",padx=8)
+
+        label(row1,"From",FONT_SMALL,SUBTEXT).pack(side="left",padx=(8,4))
+        sd_e=entry(row1,width=14); sd_e.insert(0,str(date.today())); sd_e.pack(side="left",padx=4)
+
+        label(row1,"To",FONT_SMALL,SUBTEXT).pack(side="left",padx=(8,4))
+        ed_e=entry(row1,width=14); ed_e.insert(0,str(date.today())); ed_e.pack(side="left",padx=4)
+
+        def apply():
+            try:
+                conn=get_conn(); cur=conn.cursor()
+                cur.execute("""INSERT INTO Leave_Request(emp_id,leave_type,start_date,end_date,status)
+                               VALUES(%s,%s,%s,%s,'Pending')""",
+                            (self.emp["emp_id"],ltype.get(),sd_e.get(),ed_e.get()))
+                conn.commit(); conn.close()
+                messagebox.showinfo("Success","Leave applied successfully!")
+                self._reload_leaves(tree)
+            except Exception as ex: messagebox.showerror("Error",str(ex))
+
+        styled_btn(cf,"📨 Apply",apply,ACCENT2,width=14).pack(anchor="w",pady=(10,0))
+
+        # history
+        label(p,"Leave History",FONT_H3,TEXT).pack(anchor="w",pady=(14,4))
+        tf=tk.Frame(p,bg=BG); tf.pack(fill="both",expand=True)
+        cols=("ID","Type","Start","End","Status")
+        tree=make_tree(tf,cols,heights=8)
+        self._reload_leaves(tree)
+
+    def _reload_leaves(self,tree):
+        for i in tree.get_children(): tree.delete(i)
+        try:
+            conn=get_conn(); cur=conn.cursor()
+            cur.execute("""SELECT leave_id,leave_type,start_date,end_date,status
+                           FROM Leave_Request WHERE emp_id=%s ORDER BY leave_id DESC""",
+                        (self.emp["emp_id"],))
+            for r in cur.fetchall(): tree.insert("","end",values=r)
+            conn.close()
+        except Exception as ex: messagebox.showerror("Error",str(ex))
+
+
+# ─────────────────────────────────────────────
+#  ENTRY POINT
+# ─────────────────────────────────────────────
+if __name__ == "__main__":
+    root = tk.Tk()
+    LoginWindow(root)
+    root.mainloop()
