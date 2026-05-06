@@ -1,2 +1,2 @@
-# DBMS-
-GUI-based Event Management System login using Tkinter with animated UI, user/admin authentication, signup, and optional database integration. Features interactive design, validation, and dashboard launch.
+# DBMs-
+Salary Management System automates payroll by managing employee data, calculating salaries with allowances and deductions, generating payslips, ensuring accuracy, and supporting secure, efficient record handling
